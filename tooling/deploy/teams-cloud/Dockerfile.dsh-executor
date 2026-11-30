@@ -44,6 +44,8 @@ RUN python3 /tmp/prepare-production-runtime.py --upstream /opt/dsh --harness /ap
     && test -f /opt/dsh/runtime/dist/workflows/runtime.js \
     && test -e /opt/dsh/runtime/node_modules/@deepseek-ai/dsh-subprocess-local \
     && test -e /opt/dsh/runtime/node_modules/@deepseek-ai/dsh-schedule
+RUN --network=none NODE_ENV=test CYRENE_HARNESS_MODEL_SOURCE=exchange \
+    node --input-type=module -e "await import('file:///opt/dsh/runtime/dist/serve.js')"
 
 FROM ${NODE_BASE_IMAGE} AS runtime
 
@@ -65,8 +67,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 \
     libcairo2 \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install --global "$CODEBUDDY_PACKAGE" \
+    && npm install --global --cache=/tmp/codebuddy-npm-cache "$CODEBUDDY_PACKAGE" \
     && codebuddy --version | grep -F '2.163.0' \
+    && rm -rf /tmp/codebuddy-npm-cache /root/.npm /home/navigator/.npm \
     && groupadd --system --gid 10001 navigator \
     && useradd --system --uid 10001 --gid navigator --create-home --home-dir /home/navigator --shell /usr/sbin/nologin navigator \
     && install -d --owner=10001 --group=10001 --mode=0700 /home/navigator/.codebuddy /app/plugins /app/workspace

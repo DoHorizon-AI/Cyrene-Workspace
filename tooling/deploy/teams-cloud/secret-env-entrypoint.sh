@@ -14,10 +14,27 @@ if [ "$#" -eq 0 ]; then
     exit 64
 fi
 
-if [ -n "${CYRENE_SECRET_FILE_MAP:-}" ]; then
+secret_file_map=${CYRENE_SECRET_FILE_MAP:-}
+if [ -n "${CYRENE_OPERATOR_WORKFLOW_SECRET_FILE_MAP:-}" ]; then
+    operator_map='CYRENE_OPERATOR_WORKFLOW_TOKEN=/run/secrets/operator-workflow-token,CYRENE_OPERATOR_WORKFLOW_HMAC_KEY=/run/secrets/operator-workflow-hmac-key'
+    if [ -z "${CYRENE_OPERATOR_WORKFLOW_CONFIG_FILE:-}" ] ||
+        [ "$CYRENE_OPERATOR_WORKFLOW_SECRET_FILE_MAP" != "$operator_map" ]; then
+        echo "Invalid operator workflow secret-file mapping." >&2
+        exit 78
+    fi
+    case ",$secret_file_map," in
+        *,CYRENE_OPERATOR_WORKFLOW_TOKEN=*|*,CYRENE_OPERATOR_WORKFLOW_HMAC_KEY=*)
+            echo "Operator workflow secrets require the dedicated secret-file map." >&2
+            exit 78
+            ;;
+    esac
+    secret_file_map="${secret_file_map:+$secret_file_map,}$operator_map"
+fi
+
+if [ -n "$secret_file_map" ]; then
     old_ifs=$IFS
     IFS=,
-    for mapping in $CYRENE_SECRET_FILE_MAP; do
+    for mapping in $secret_file_map; do
         name=${mapping%%=*}
         file=${mapping#*=}
         case "$mapping" in
@@ -44,8 +61,9 @@ if [ -n "${CYRENE_SECRET_FILE_MAP:-}" ]; then
         unset value
     done
     IFS=$old_ifs
-    unset old_ifs mapping name file CYRENE_SECRET_FILE_MAP
+    unset old_ifs mapping name file
 fi
+unset secret_file_map operator_map CYRENE_SECRET_FILE_MAP CYRENE_OPERATOR_WORKFLOW_SECRET_FILE_MAP
 
 if [ -n "${CYRENE_INTERNAL_CA_FILE:-}" ]; then
     case "$CYRENE_INTERNAL_CA_FILE" in
