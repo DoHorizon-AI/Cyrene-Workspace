@@ -1,0 +1,19 @@
+# Opt-in operator workflow transport; omit this overlay from ordinary service startup.
+# 中文：仅在 owner 启用固定工作流时叠加；普通服务启动不包含此入口配置。
+services:
+  navigator:
+    environment:
+      CYRENE_EXECUTOR_MAX_CONCURRENT_TASKS: ${CYRENE_EXECUTOR_MAX_CONCURRENT_TASKS:-2}
+      CYRENE_OPERATOR_WORKFLOW_CONFIG_FILE: /run/teams-authorization/operator-workflow-config.json
+      CYRENE_OPERATOR_WORKFLOW_SECRET_FILE_MAP: CYRENE_OPERATOR_WORKFLOW_TOKEN=/run/secrets/operator-workflow-token,CYRENE_OPERATOR_WORKFLOW_HMAC_KEY=/run/secrets/operator-workflow-hmac-key
+    secrets:
+      - source: operator-workflow-token
+        target: operator-workflow-token
+      - source: operator-workflow-hmac-key
+        target: operator-workflow-hmac-key
+
+secrets:
+  operator-workflow-token:
+    file: ${CYRENE_SECRETS_DIR:?provision the private secrets directory}/operator-workflow-token
+  operator-workflow-hmac-key:
+    file: ${CYRENE_SECRETS_DIR:?provision the private secrets directory}/operator-workflow-hmac-key

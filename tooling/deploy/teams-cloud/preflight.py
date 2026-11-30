@@ -62,12 +62,18 @@ SECRET_SIZE_MINIMUMS = {
     "work-actor-token-05": 32,
 }
 RAW32_SECRET_NAMES = {"authority-signing-seed", "navigator-exchange-hmac-key"}
+OPERATOR_WORKFLOW_SECRET_NAMES = {"operator-workflow-token", "operator-workflow-hmac-key"}
+OPERATOR_WORKFLOW_SECRET_FILE_MAP = (
+    "CYRENE_OPERATOR_WORKFLOW_TOKEN=/run/secrets/operator-workflow-token,"
+    "CYRENE_OPERATOR_WORKFLOW_HMAC_KEY=/run/secrets/operator-workflow-hmac-key"
+)
 HEX32_SECRET_NAMES = {
     "account-center-exchange-hmac-key",
     "account-center-github-provider-hmac-key",
     "account-center-hf-provider-hmac-key",
     "cloud-management-exchange-hmac-key",
     "exchange-hf-auth-context-hmac-key",
+    *OPERATOR_WORKFLOW_SECRET_NAMES,
     "account-center-graph-provider-hmac-key",
     "account-center-microsoft-graph-callback-hmac-key",
     "account-center-ado-provider-hmac-key",
@@ -1269,6 +1275,8 @@ def _validate_automation_workflow_configuration(
         ("internal-service-root-ca", "internal-service-root-ca"),
     }
     automation_pairs = {(name, name) for name in AUTOMATION_WORKFLOW_SECRET_NAMES}
+    if navigator.get("environment", {}).get("CYRENE_OPERATOR_WORKFLOW_CONFIG_FILE"):
+        base_navigator_secret_pairs.update((name, name) for name in OPERATOR_WORKFLOW_SECRET_NAMES)
     if (
         _secret_mount_pairs(navigator, "Navigator")
         != base_navigator_secret_pairs | automation_pairs
@@ -6160,6 +6168,124 @@ def _validate_runtime_config_file(path: Path, name: str) -> None:
     _validate_runtime_config_metadata(metadata.st_uid, metadata.st_mode, name)
 
 
+def _validate_operator_workflow(config: dict[str, Any], config_dir: Path) -> None:
+    """Validate the opt-in owner transport without executing a workflow or a provider."""
+
+    services = config.get("services", {})
+    navigator = services.get("navigator", {})
+    environment = navigator.get("environment", {})
+    config_path = environment.get("CYRENE_OPERATOR_WORKFLOW_CONFIG_FILE")
+    if not config_path:
+        return
+    prefix = "/run/teams-authorization/"
+    if config_path != prefix + "operator-workflow-config.json":
+        raise PreflightError("operator workflow config must use the private Navigator mount")
+    expected_pairs = {(name, name) for name in OPERATOR_WORKFLOW_SECRET_NAMES}
+    for service_name, service in services.items():
+        mounts = _secret_mount_pairs(service, service_name)
+        operator_mounts = {
+            (source, target)
+            for source, target in mounts
+            if source in OPERATOR_WORKFLOW_SECRET_NAMES or target in OPERATOR_WORKFLOW_SECRET_NAMES
+        }
+        if service_name == "navigator" and operator_mounts != expected_pairs:
+            raise PreflightError("operator workflow requires both dedicated Navigator secrets")
+        if service_name != "navigator" and operator_mounts:
+            raise PreflightError("operator workflow secrets may mount only into Navigator")
+    if (
+        environment.get("CYRENE_OPERATOR_WORKFLOW_SECRET_FILE_MAP")
+        != OPERATOR_WORKFLOW_SECRET_FILE_MAP
+    ):
+        raise PreflightError("operator workflow secrets must load through the secret entrypoint")
+    authorization_mounts = [
+        row
+        for row in navigator.get("volumes", [])
+        if isinstance(row, dict) and row.get("target") == "/run/teams-authorization"
+    ]
+    if (
+        len(authorization_mounts) != 1
+        or authorization_mounts[0].get("type") != "bind"
+        or authorization_mounts[0].get("read_only") is not True
+        or not isinstance(authorization_mounts[0].get("source"), str)
+        or Path(authorization_mounts[0]["source"]).resolve() != config_dir.resolve()
+    ):
+        raise PreflightError(
+            "operator workflow requires the existing read-only configuration mount"
+        )
+
+    def read_private(name: str, limit: int) -> tuple[dict[str, Any], bytes]:
+        path = config_dir / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+            raise PreflightError(f"operator workflow {name} must be a bounded private regular file")
+        _validate_runtime_config_file(path, name)
+        raw = path.read_bytes()
+        try:
+            document = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise PreflightError(f"operator workflow {name} is invalid JSON") from error
+        if not isinstance(document, dict) or PLACEHOLDER_RE.search(json.dumps(document)):
+            raise PreflightError(f"operator workflow {name} contains an invalid template")
+        return document, raw
+
+    document, _raw = read_private("operator-workflow-config.json", 64 * 1024)
+    if (
+        set(document)
+        != {
+            "schemaVersion",
+            "logicalTaskId",
+            "workspaceId",
+            "organizationId",
+            "owner",
+            "actorProjectionFile",
+            "approvedPlanFile",
+            "approvedPlanSha256",
+            "approvedPlanFileSha256",
+            "authTokenEnv",
+            "hmacKeyEnv",
+        }
+        or document.get("schemaVersion") != 1
+    ):
+        raise PreflightError("operator workflow config must match its closed version 1 contract")
+    owner = document.get("owner")
+    expected_owner = (
+        services.get("directory-operator", {})
+        .get("environment", {})
+        .get("CYRENE_WORKSPACE_DIRECTORY_OPERATOR_ID")
+    )
+    projection, _projection_bytes = read_private("teams-actor-subjects.json", 64 * 1024)
+    if (
+        not isinstance(owner, dict)
+        or set(owner) != {"issuer", "subject", "tenantId"}
+        or owner.get("subject") != expected_owner
+        or owner.get("subject") not in projection.get("subjects", [])
+        or owner.get("issuer") != projection.get("issuer")
+        or owner.get("tenantId") != environment.get("TEAMS_TENANT_ID")
+        or document.get("organizationId") != environment.get("CYRENE_ORGANIZATION_ID")
+        or document.get("workspaceId") != environment.get("CYRENE_WORKSPACE_ID")
+        or document.get("workspaceId") != projection.get("workspaceId")
+        or document.get("actorProjectionFile") != prefix + "teams-actor-subjects.json"
+        or document.get("approvedPlanFile") != prefix + "operator-workflow-plan.json"
+        or document.get("authTokenEnv") != "CYRENE_OPERATOR_WORKFLOW_TOKEN"
+        or document.get("hmacKeyEnv") != "CYRENE_OPERATOR_WORKFLOW_HMAC_KEY"
+    ):
+        raise PreflightError(
+            "operator workflow must bind the verified Directory owner and workspace"
+        )
+    plan, raw_plan = read_private("operator-workflow-plan.json", 2 * 1024**2)
+    if document.get("approvedPlanFileSha256") != hashlib.sha256(raw_plan).hexdigest():
+        raise PreflightError(
+            "operator workflow approved plan file digest does not match the mounted file"
+        )
+    approval = plan.get("stageAuthorization")
+    if (
+        not isinstance(approval, dict)
+        or not isinstance(approval.get("contentSha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", approval["contentSha256"])
+        or document.get("approvedPlanSha256") != approval["contentSha256"]
+    ):
+        raise PreflightError("operator workflow must pin the plan's distinct approval digest")
+
+
 def _validate_runtime_config_metadata(owner_uid: int, mode: int, name: str) -> None:
     """Validate config owner/read bits without relying on the current host UID."""
 
@@ -8693,6 +8819,7 @@ def run_preflight(
         if navigator_environment.get("CYRENE_HARNESS_MODEL_SOURCE") == "antigravity":
             _validate_model_home_mount(config)
         _validate_proactive_navigator_container(config)
+    _validate_operator_workflow(config, config_dir.resolve())
     _validate_stage_acceptance_receipts(
         mode=mode,
         config=config,

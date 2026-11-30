@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "logicalTaskId": "REPLACE_WITH_LOGICAL_TASK_ID",
+  "workspaceId": "00000000-0000-4000-8000-000000000001",
+  "organizationId": "00000000-0000-4000-8000-000000000002",
+  "owner": {
+    "issuer": "https://directory.example.invalid",
+    "subject": "00000000-0000-4000-8000-000000000003",
+    "tenantId": "00000000-0000-4000-8000-000000000002"
+  },
+  "actorProjectionFile": "/run/teams-authorization/teams-actor-subjects.json",
+  "approvedPlanFile": "/run/teams-authorization/operator-workflow-plan.json",
+  "approvedPlanSha256": "REPLACE_WITH_APPROVED_PLAN_SHA256",
+  "approvedPlanFileSha256": "REPLACE_WITH_APPROVED_PLAN_FILE_SHA256",
+  "authTokenEnv": "CYRENE_OPERATOR_WORKFLOW_TOKEN",
+  "hmacKeyEnv": "CYRENE_OPERATOR_WORKFLOW_HMAC_KEY"
+}
