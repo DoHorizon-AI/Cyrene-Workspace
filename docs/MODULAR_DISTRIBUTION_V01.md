@@ -497,3 +497,30 @@ The earlier immutable W2 Native release [`native-installer-preview-8187111d7d7e6
 此前不可变的 W2 Native release [`native-installer-preview-8187111d7d7e6849404cd780b6bc9f23609865bb`](https://github.com/DoHorizon-AI/Cyrene-Workspace/releases/tag/native-installer-preview-8187111d7d7e6849404cd780b6bc9f23609865bb) 已被取代。它早于当前源码对，不是当前安装目标或验收证据。
 
 The [ADR](ADR_MODULAR_DISTRIBUTION_V01.md) records the accepted architecture, exact release evidence, and current acceptance boundary.
+
+### Subsequent preview evidence / 后续预览版验收记录
+
+These checkpoints record the outcome of each release and host attempt. The
+installation commands above remain tied to their documented source identities.
+Release verification and host acceptance are separate gates.
+
+以下记录按发行版本和主机尝试保留各自的验收结果。上文安装命令仍绑定其明确列出的
+源码身份。发行物验签和主机验收分别记录。
+
+| Checkpoint / 检查点 | Recorded result / 已记录结果 |
+| --- | --- |
+| Stage71 Native preview `bb50ded5`, Platform `f07ee42d` | Recovery/reinstall passed DEB installation and static readback. The same-plan Catalyst apply failed with `PACKAGE_INSTALL_FAILED` at offline Plugin installation. Clean-host install was not run. / 恢复或重装时 DEB 安装及静态回读通过，同一 plan 在离线 Plugin 安装阶段失败，未执行全新主机安装。 |
+| Stage92 | Catalyst apply failed when Core reuse rejected the required signed Client Web artifact. Workspace #165 removed that veto while preserving OCI exclusion and signed live-proof checks. / Catalyst apply 因 Core 复用拒绝所需的签名 Client Web 资产而失败。Workspace #165 移除此限制并保留 OCI 排除和签名 live-proof 检查。 |
+| Stage93 | The three recorded apply failures were `PLAN_CHANGED`, `PACKAGE_RUNTIME_READBACK_REQUIRED`, and `FIRST_CORE_READBACK_REQUIRED`. Later recovery reported healthy SDK and six active pointers. / 三次 apply 分别返回以上错误，后续恢复报告 SDK 和六个 active pointer 健康。 |
+| Stage94 | Workspace #166 fixed the C10 authority source selection. Apply #4 returned `rollback_required` during Core activation and rollback removed the active Broker and Platform pointers. The initiating cause was not established. / Workspace #166 修复 C10 authority source 选择。第 4 次 apply 在 Core 激活阶段返回 `rollback_required`，回滚移除了 Broker 和 Platform 的 active pointer，触发原因未确认。 |
+| Stage95 Native preview `c7087c52`, Platform `587d3558` | Published and verified 18 asset digests, 12 source files, and 19 attestations. Same-host upgrade, new-source apply, and downstream Catalyst, Client, SFT, Echo, recovery, and reboot acceptance remain pending or unrun in the recorded evidence. / 发行已发布，并核验 18 个资产摘要、12 个源码文件和 19 次 attestation。记录中的同主机升级、新源码 apply，以及下游 Catalyst、Client、SFT、Echo、恢复和重启均仍待验收或未运行。 |
+
+Exact Native release identities are recorded in the
+[Stage71 release](https://github.com/DoHorizon-AI/Cyrene-Workspace/releases/tag/native-installer-preview-bb50ded5b01137767b81940961d06b2589d1580a)
+and the
+[Stage95 release](https://github.com/DoHorizon-AI/Cyrene-Workspace/releases/tag/native-installer-preview-c7087c5282c77cc3bfec0675ec49b991ab7235ec).
+
+精确的 Native 发行身份见
+[Stage71 发行页](https://github.com/DoHorizon-AI/Cyrene-Workspace/releases/tag/native-installer-preview-bb50ded5b01137767b81940961d06b2589d1580a)
+和
+[Stage95 发行页](https://github.com/DoHorizon-AI/Cyrene-Workspace/releases/tag/native-installer-preview-c7087c5282c77cc3bfec0675ec49b991ab7235ec)。
