@@ -130,6 +130,7 @@ jobs:
               "release_pins_validation",
               "attestation_cli_provision",
               "runner_identity",
+              "hosted_install_prefixes",
               "native_release_metadata",
               "native_release_provenance",
               "catalog_provenance",
@@ -974,6 +975,42 @@ jobs:
                   facts["versionAfter"] = before_text
               write_json(root() / "evidence" / "attestation-cli-provision.json", facts)
               return facts
+
+          def prepare_hosted_install_prefixes() -> dict[str, Any]:
+              """Remove shared write permissions on the disposable Ubuntu runner."""
+              require(
+                  acceptance_execution_mode() == "github-hosted"
+                  and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted",
+                  "install prefix preparation requires a GitHub-hosted runner",
+              )
+              prefixes = ("/usr/share", "/opt")
+              paths = ("/", "/usr", *prefixes)
+              before = {entry["path"]: entry for entry in trusted_prefix_lstat(paths)["entries"]}
+              for path in paths:
+                  entry = before[path]
+                  require(
+                      entry.get("entryType") == "directory" and entry.get("rootOwned") is True,
+                      f"hosted install prefix must be a root-owned directory: {path}",
+                  )
+                  if path not in prefixes:
+                      require(
+                          entry["matchesServiceStagingDirectoryGuard"],
+                          f"parent of hosted install prefix is writable by non-root users: {path}",
+                      )
+              changed = [path for path in prefixes if before[path]["groupWorldWritable"]]
+              if changed:
+                  run(["sudo", "-n", "chmod", "go-w", "--", *changed], label="prepare-hosted-install-prefixes")
+              after = {entry["path"]: entry for entry in trusted_prefix_lstat(paths)["entries"]}
+              for path in paths:
+                  entry = after[path]
+                  require(
+                      entry.get("matchesServiceStagingDirectoryGuard") is True
+                      and entry["device"] == before[path]["device"]
+                      and entry["inode"] == before[path]["inode"]
+                      and entry["modeBits"] == (before[path]["modeBits"] & ~0o022),
+                      f"hosted install prefix readback failed: {path}",
+                  )
+              return {"changedPaths": changed, "before": before, "after": after}
 
           def runner_identity() -> dict[str, Any]:
               """Record the actual VM boundary and require Ubuntu 24.04 x86_64 systemd."""
@@ -4679,11 +4716,13 @@ jobs:
           def main() -> int:
               """Dispatch one workflow phase without accessing repository source."""
               parser = argparse.ArgumentParser()
-              parser.add_argument("command", choices=("init", "preflight", "deb-install", "static-readback", "catalyst-core", "catalyst-products", "missing-selection", "echo-lifecycle", "finalize"))
+              parser.add_argument("command", choices=("init", "prepare-hosted-prefixes", "preflight", "deb-install", "static-readback", "catalyst-core", "catalyst-products", "missing-selection", "echo-lifecycle", "finalize"))
               arguments = parser.parse_args()
               try:
                   if arguments.command == "init":
                       init()
+                  elif arguments.command == "prepare-hosted-prefixes":
+                      phase("hosted_install_prefixes", prepare_hosted_install_prefixes)
                   elif arguments.command == "preflight":
                       preflight()
                   elif arguments.command == "deb-install":
@@ -4718,6 +4757,13 @@ jobs:
               raise SystemExit(main())
           PY
           python3 "$ACCEPTANCE_ROOT/acceptance_driver.py" init
+
+      - name: Prepare trusted install prefixes on the ephemeral runner
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$ACCEPTANCE_ROOT/acceptance_driver.py" prepare-hosted-prefixes
 
       - name: Verify exact immutable native release, v2 catalog, and DEB bytes
         id: verify-release

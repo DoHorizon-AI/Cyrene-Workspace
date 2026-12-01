@@ -982,6 +982,10 @@ def test_workflow_has_no_source_checkout_and_compiles_embedded_driver(tmp_path: 
         "contents": "read",
         "attestations": "read",
     }
+    steps = document["jobs"]["clean-host-acceptance"]["steps"]
+    assert steps[1]["if"] == "runner.environment == 'github-hosted'"
+    assert "prepare-hosted-prefixes" in steps[1]["run"]
+    assert steps[2]["id"] == "verify-release"
     assert '[[ "$GITHUB_REF" == "refs/heads/develop" ]]' in source
     assert '"workflowSha": os.environ.get("GITHUB_WORKFLOW_SHA")' in source
     assert "MINIMUM_GH_ATTESTATION_VERSION = (2, 102, 0)" in source
@@ -1553,6 +1557,66 @@ def test_trusted_prefix_lstat_records_owner_mode_and_does_not_follow_symlinks(
         "status": "unavailable",
         "errorType": "FileNotFoundError",
     }
+
+
+def test_prepare_hosted_install_prefixes_removes_only_shared_write_bits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner preparation preserves directory identity and all unrelated modes."""
+    module = _load_driver_module(tmp_path, "acceptance_driver_prepare_hosted_prefixes")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    monkeypatch.setenv("ACCEPTANCE_EXECUTION_MODE", "github-hosted")
+    modes = {"/": 0o755, "/usr": 0o755, "/usr/share": 0o777, "/opt": 0o775}
+    commands = []
+
+    def lstat(path: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            st_mode=stat.S_IFDIR | modes[path],
+            st_uid=0,
+            st_gid=0,
+            st_dev=1,
+            st_ino=list(modes).index(path) + 1,
+        )
+
+    def apply_permissions(command: list[str], **_kwargs: object) -> None:
+        commands.append(command)
+        for path in command[5:]:
+            modes[path] &= ~0o022
+
+    monkeypatch.setattr(module, "os", SimpleNamespace(environ=os.environ, lstat=lstat))
+    monkeypatch.setattr(module, "run", apply_permissions)
+
+    result = module.prepare_hosted_install_prefixes()
+    assert commands == [["sudo", "-n", "chmod", "go-w", "--", "/usr/share", "/opt"]]
+    assert result["changedPaths"] == ["/usr/share", "/opt"]
+    assert result["before"]["/usr/share"]["modeOctal"] == "0777"
+    assert result["after"]["/usr/share"]["modeOctal"] == "0755"
+    assert result["after"]["/opt"]["modeOctal"] == "0755"
+    assert module.prepare_hosted_install_prefixes()["changedPaths"] == []
+
+    modes["/usr"] = 0o777
+    with pytest.raises(RuntimeError, match="parent of hosted install prefix"):
+        module.prepare_hosted_install_prefixes()
+    assert len(commands) == 1
+
+
+@pytest.mark.parametrize(
+    ("mode", "runner"), [("ssh-guest", "github-hosted"), ("github-hosted", "self-hosted")]
+)
+def test_prepare_hosted_install_prefixes_rejects_other_environments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, runner: str
+) -> None:
+    """Guest and self-hosted execution stop before accessing system directories."""
+    module = _load_driver_module(tmp_path, "acceptance_driver_reject_non_hosted_prefixes")
+    monkeypatch.setenv("ACCEPTANCE_EXECUTION_MODE", mode)
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", runner)
+
+    def unexpected_lstat(*_args: object) -> None:
+        pytest.fail("non-hosted preparation must not inspect or change install prefixes")
+
+    monkeypatch.setattr(module, "trusted_prefix_lstat", unexpected_lstat)
+    with pytest.raises(RuntimeError, match="requires a GitHub-hosted runner"):
+        module.prepare_hosted_install_prefixes()
 
 
 def test_runner_identity_saves_trusted_prefix_lstat_before_native_deb_install(
